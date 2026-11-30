@@ -136,12 +136,15 @@ def trajectory(roe, u, a=A_T):
     return np.column_stack([x, y, z])
 
 
-def observe(p, target, r_max=10e3, sun=None, u=None, sun_excl_deg=30.0):
+def observe(p, target, r_max=10e3, sun=None, u=None, sun_excl_deg=30.0, gsd_max=None, ifov=10e-6):
     """
     Visibility mask and per-observation information.
 
     p   : (T, 3) chaser positions in RTN [m]
     sun : optional Sun; if given, u (T,) target arg. of latitude is required
+    gsd_max : optional resolution requirement [m/pixel]. A picture only counts if it is
+              sharp enough: GSD = distance * ifov <= gsd_max (ifov in rad per pixel).
+              With the default ifov = 10 urad, gsd_max = 0.03 m means within 3 km.
     Returns
       V    (T, N) bool, POI visible at sample k
       info (T, N) 1/f where visible, else 0   [1/m^2]
@@ -150,6 +153,8 @@ def observe(p, target, r_max=10e3, sun=None, u=None, sun_excl_deg=30.0):
     dist2 = np.sum(d * d, axis=2)
     facing = np.sum(d * target.n[None, :, :], axis=2) > 0
     V = facing & (dist2 <= r_max**2)
+    if gsd_max is not None:
+        V &= dist2 * ifov**2 <= gsd_max**2
 
     if sun is not None:
         if u is None:
@@ -165,7 +170,8 @@ def observe(p, target, r_max=10e3, sun=None, u=None, sun_excl_deg=30.0):
     return V, info
 
 
-def score(p, target, r_max=10e3, w=None, prior_info=None, sun=None, u=None, sun_excl_deg=30.0):
+def score(p, target, r_max=10e3, w=None, prior_info=None, sun=None, u=None, sun_excl_deg=30.0,
+          gsd_max=None, ifov=10e-6):
     """
     Score a sampled relative trajectory.
 
@@ -178,6 +184,7 @@ def score(p, target, r_max=10e3, w=None, prior_info=None, sun=None, u=None, sun_
     prior_info : (N,) information already collected (from an earlier score call),
                  so coverage can be accumulated across orbit segments.
     sun, u, sun_excl_deg : optional sun model, see observe().
+    gsd_max, ifov : optional resolution requirement, see observe().
 
     Returns dict with
       H       (T,) Nakka information cost after each sample
@@ -190,7 +197,7 @@ def score(p, target, r_max=10e3, w=None, prior_info=None, sun=None, u=None, sun_
     w = r_max**2 if w is None else w
     prior = np.zeros(len(target.phi)) if prior_info is None else np.asarray(prior_info, float)
 
-    V, info = observe(p, target, r_max, sun, u, sun_excl_deg)
+    V, info = observe(p, target, r_max, sun, u, sun_excl_deg, gsd_max, ifov)
     cum = prior[None, :] + np.cumsum(info, axis=0)            # (T, N)
     H = np.sum(target.phi[None, :] / (1.0 / w + cum), axis=1)
     H0 = np.sum(target.phi) * w
