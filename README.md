@@ -8,6 +8,7 @@ One satellite (the **chaser**) flies in a loop around another satellite (the **t
 | `RelOrbitMaintenance.py` | Fires the chaser's thrusters to keep it on the chosen loop |
 | `coverage/coverage.py` | Scores how well a loop lets the chaser see the target (explained below) |
 | `coverage/validate_coverage.py` | Checks that the coverage model behaves correctly and makes `coverage/coverage_validation.png` |
+| `candidates.py` | Builds the list of safe loops the planner can choose from (explained below) |
 | `visualizations/` | Interactive plots of the loop shapes |
 
 ---
@@ -131,3 +132,31 @@ Run the checks and make the summary figure with:
 ```bash
 python coverage/validate_coverage.py
 ```
+
+---
+
+## Candidate loops (`candidates.py`)
+
+This builds the menu of loops the planner chooses from. Every loop on it is **safe**.
+
+**What "safe" means.** Seen from behind (looking along the direction of travel), the chaser moves up/down and side to side. Its forward/back distance can't be trusted, because small errors make the loop slowly slide forward or backward. So the chaser must never be lined up directly in front of or behind the target. In that end-on view, the loop has to go *around* the target with at least **1 km** to spare.
+
+**Step 1: pick safe shapes.** Three numbers decide whether a loop is safe:
+- **A**: how far the chaser goes up/down
+- **B**: how far it swings side to side
+- **gap**: the timing offset between those two motions. Near 0° or 180° the loop circles the target. At 90° it passes straight through it.
+
+The script tries a grid of A, B and gap values and keeps only those whose closest approach is at least 1 km (D'Amico's e/i-separation formula).
+
+**Step 2: add the free knobs.** For each safe shape, it tries many values of:
+- **φ**: where the chaser is on the loop when the sun is up
+- **δλ**: sliding the whole loop forward/back
+
+Neither changes the shape, so every result stays safe. They do change what the chaser can see, which is why they are kept.
+
+```python
+from candidates import generate
+c = generate()            # dict: c["roe"] is (K, 6), plus A, B, gap, phi, theta, dlam, sep
+```
+
+With the default grid, 436 of 720 shapes are safe, giving 10,464 candidate loops. Run `python candidates.py` to check the safety formula against the actual trajectory and print these counts.
