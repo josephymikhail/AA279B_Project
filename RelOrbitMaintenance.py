@@ -5,7 +5,7 @@ from itertools import combinations
 
 
 class RelOrbitMaintenance(sysModel.SysModel):
-    def __init__(self, chief_oe, m, dt, window_length=2, guidance=False, roe_des=None):
+    def __init__(self, chief_oe, m, dt, window_length=2, guidance=False, roe_des=None, failure_prob=0):
         super().__init__()
         if guidance:
             self.desROEInMsg = messaging.THRArrayCmdForceMsgReader() 
@@ -19,7 +19,6 @@ class RelOrbitMaintenance(sysModel.SysModel):
         self.chief_oe = np.array(chief_oe[:-1]) #a, e, i
         self.u0 = np.array(chief_oe)[-1] #argument of latitude
 
-
         #find chief orbital period assuming earth central body
         gravity = simIncludeGravBody.gravBodyFactory()
         earth = gravity.createEarth()
@@ -32,16 +31,30 @@ class RelOrbitMaintenance(sysModel.SysModel):
         self.window_start = 0
         self.window_length = window_length # units: chief orbital periods
         self.burn_times = np.array([])
+        self.commanded_burns = np.array([])
         self.burns = np.array([])
         self.next_plan = 0
         self.m = m
         self.dt = dt
+        self.current_plan_total_dv = 0
+        self.lifetime_dv_commanded = 0
+        self.lifetime_dv = 0
+        self.failure_prob = failure_prob
 
     def UpdateState(self, CurrentSimNanos):
         if CurrentSimNanos >= self.next_plan:
             opt = self.optimal_control()
+            '''
+            DELETE DELETE DELETE
+            '''
+            #self.burns = self.burns * 0
             self.window_start = CurrentSimNanos
             self.next_plan = CurrentSimNanos + 2 * np.pi * self.window_length / opt["params"]["u_dot"] * 1e9
+            self.current_plan_total_dv = np.sum(np.linalg.norm(self.commanded_burns, 2, 1))
+            self.lifetime_dv_commanded += self.current_plan_total_dv
+            to_burn = np.random.rand(*self.commanded_burns.shape) >= self.failure_prob
+            self.burns = self.commanded_burns * to_burn
+            #print(np.sum(np.linalg.norm(self.burns, 2, 1)))
         forceOutMsgBuffer = messaging.CmdForceInertialMsgPayload()
         if len(self.burn_times) and CurrentSimNanos / 1e9 >= self.burn_times[0] + self.window_start / 1e9:
             dv_rtn = self.burns[0, :]
@@ -50,6 +63,7 @@ class RelOrbitMaintenance(sysModel.SysModel):
             v = np.array(chiefTrans.v_BN_N)
             R = r / np.linalg.norm(r); N = np.cross(r, v); N /= np.linalg.norm(N); T = np.cross(N, R)
             burn = self.m * (dv_rtn[0]*R + dv_rtn[1]*T + dv_rtn[2]*N) / self.dt
+            self.lifetime_dv += np.linalg.norm(burn * self.dt / self.m)
             forceOutMsgBuffer.forceRequestInertial = np.array(burn)
             self.burns = self.burns[1:, :]
             self.burn_times = self.burn_times[1:]
@@ -272,7 +286,7 @@ class RelOrbitMaintenance(sysModel.SysModel):
             burns.append(self.m * (dv_rtn[0]*R + dv_rtn[1]*T + dv_rtn[2]*N) / self.dt)
         '''
         self.burn_times = np.array([i['dt'] for i in mans])
-        self.burns = np.array([i['dv_rtn'] for i in mans])
+        self.commanded_burns = np.array([i['dv_rtn'] for i in mans])
         return dict(maneuvers=mans,
                     dv_total=float(sum(np.linalg.norm(m["dv_rtn"]) for m in mans)),
                     dv_lb_inplane=float(lb_ip),
